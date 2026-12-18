@@ -4,6 +4,25 @@ import { useState } from 'react';
 import Spinner from '@/components/ui/spinner';
 import { ArrowRight } from '@/components/ui/icons';
 
+// Same rules as the media server: watch, youtu.be, shorts, live and embed links.
+function isYouTubeVideo(input: string): boolean {
+    try {
+        const u = new URL(input.trim());
+        const host = u.hostname.toLowerCase().replace(/^www\.|^m\.|^music\./, '');
+        let id: string | null = null;
+        if (host === 'youtube.com') {
+            id = u.pathname === '/watch'
+                ? u.searchParams.get('v')
+                : (u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1] ?? null);
+        } else if (host === 'youtu.be') {
+            id = u.pathname.slice(1).split('/')[0];
+        }
+        return !!id && /^[A-Za-z0-9_-]{11}$/.test(id);
+    } catch {
+        return false;
+    }
+}
+
 export default function FormWrapper() {
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +42,7 @@ export default function FormWrapper() {
         return;
     }
 
-    if (!url || !/^https?:\/\/(www\.)?youtube\.com\/watch\?v=/.test(url)) {
+    if (!isYouTubeVideo(url)) {
         const errorMsg = 'Invalid YouTube link.';
         setError(errorMsg);
         console.error(errorMsg);
@@ -47,22 +66,29 @@ export default function FormWrapper() {
         const blob = await res.blob();
         const disposition = res.headers.get('Content-Disposition');
       
-        console.log(res);
         let filename = 'audio.mp3'; // fallback
-        const match = disposition?.match(/filename="(.+?)"/);
-        if (match && match[1]) {
-          filename = match[1];
+        const utf8 = disposition?.match(/filename\*=UTF-8''([^;]+)/i);
+        const plain = disposition?.match(/filename="(.+?)"/);
+        if (utf8 && utf8[1]) {
+          filename = decodeURIComponent(utf8[1]);
+        } else if (plain && plain[1]) {
+          filename = plain[1];
         }
       
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = filename;
         link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
         setMessage("Conversion complete! Your MP3 file has been downloaded.");
         setIsSubmitting(false);
       };
     
-    download();
+    download().catch((err) => {
+        console.error(err);
+        setError('Could not reach the converter. Is it running?');
+        setIsSubmitting(false);
+    });
       
 
     // do something with res if needed
